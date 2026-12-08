@@ -55,7 +55,8 @@ body {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-input[type="text"] {
+input[type="text"],
+select {
   width: 100%;
   padding: 8px 10px;
   font: inherit;
@@ -112,7 +113,7 @@ button:disabled {
 }
 
 #task-list:empty::before {
-  content: "No tasks yet. Add the first one above.";
+  content: "No tasks to show.";
   color: var(--muted);
 }
 
@@ -170,4 +171,41 @@ button:disabled {
 .delete-task {
   color: var(--danger);
   border-color: var(--danger);
+}
+
+#category-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+.row button {
+  white-space: nowrap;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: auto 1fr auto 1fr;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.task-category {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 2px 10px;
+  font-size: 0.85rem;
+  color: #1e40af;
+  background: #dbeafe;
+  border-radius: 999px;
 }

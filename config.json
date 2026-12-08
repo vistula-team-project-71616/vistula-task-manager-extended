@@ -1,5 +1,6 @@
 {
-  "supabaseUrl": "https://udrigwdsgamqribcqluc.supabase.co",
-  "supabasePublishableKey": "sb_publishable_mxbFYkqE-_GprVop0cchLg_zaByf7w_",
-  "tableName": "tasks"
+  "supabaseUrl": "https://ikatrvyaaglkmefcqsqc.supabase.co",
+  "supabasePublishableKey": "sb_publishable_Sqk_BqPar2yFKANVPB66Gw_8CsYpBqt",
+  "tableName": "tasks",
+  "categoriesTableName": "categories"
 }

@@ -1,30 +1,35 @@
 /*
  * File:     app.js
  * Purpose:  Task Manager logic. Loads the public Supabase configuration from
- *           config.json and runs CRUD on the "tasks" table through the
- *           Supabase (PostgREST) REST API with fetch().
+ *           config.json and works with the "tasks" and "categories" tables
+ *           through the Supabase (PostgREST) REST API with fetch().
  * Author:   Vistula student 73196
  * Created:  2026-10-31
- * Modified: 2026-10-31
+ * Modified: 2026-12-08
  */
 
 'use strict';
 
-const REQUIRED_CONFIG_FIELDS = ['supabaseUrl', 'supabasePublishableKey', 'tableName'];
+const REQUIRED_CONFIG_FIELDS = ['supabaseUrl', 'supabasePublishableKey', 'tableName', 'categoriesTableName'];
 
 const state = {
-  config: null,     // { supabaseUrl, supabasePublishableKey, tableName }
-  tasks: [],        // last list loaded from the database
+  config: null,     // values from config.json
+  tasks: [],        // tasks currently shown (already filtered by the database)
+  categories: [],   // all categories
   editingId: null,  // id of the task in the form; null means "create" mode
-  loadSeq: 0,       // ignores list responses that arrive out of order
 };
 
 const ui = {
   form: document.getElementById('task-form'),
   title: document.getElementById('task-title'),
   description: document.getElementById('task-description'),
+  category: document.getElementById('task-category'),
   submit: document.getElementById('task-submit'),
   cancel: document.getElementById('task-cancel'),
+  categoryForm: document.getElementById('category-form'),
+  categoryName: document.getElementById('category-name'),
+  filterCategory: document.getElementById('filter-category'),
+  filterStatus: document.getElementById('filter-status'),
   list: document.getElementById('task-list'),
   status: document.getElementById('status-message'),
 };
@@ -39,121 +44,111 @@ function showStatus(text, kind = 'info') {
 /* ---------- configuration ---------- */
 
 async function loadConfig() {
-  let response;
-  try {
-    response = await fetch('config.json', { cache: 'no-store' });
-  } catch {
-    throw new Error('config.json could not be downloaded');
-  }
+  const response = await fetch('config.json', { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`config.json could not be loaded (HTTP ${response.status})`);
   }
-
-  let config;
-  try {
-    config = await response.json();
-  } catch {
-    throw new Error('config.json is not valid JSON');
-  }
+  const config = await response.json();
 
   for (const field of REQUIRED_CONFIG_FIELDS) {
     if (typeof config[field] !== 'string' || config[field].trim() === '') {
       throw new Error(`config.json has no "${field}" value`);
     }
   }
-  if (/PROJECT_ID|REPLACE_ME/.test(config.supabaseUrl + config.supabasePublishableKey)) {
-    throw new Error('config.json still contains placeholder values');
-  }
-
-  return { ...config, supabaseUrl: config.supabaseUrl.trim().replace(/\/+$/, '') };
+  return config;
 }
 
 /* ---------- REST API ---------- */
 
-// The publishable key goes only into the "apikey" header, which is all the
-// Data API needs. It is not a JWT, so no "Authorization: Bearer" is sent.
-async function request(method, query, body) {
-  const { supabaseUrl, supabasePublishableKey, tableName } = state.config;
-  const url = `${supabaseUrl}/rest/v1/${encodeURIComponent(tableName)}${query}`;
-  const headers = { apikey: supabasePublishableKey };
+// Sends one request to a table of the Supabase REST API.
+// Example: request('GET', 'tasks', '?completed=eq.false')
+// The publishable key goes only into the "apikey" header.
+async function request(method, table, query, body) {
+  const url = `${state.config.supabaseUrl}/rest/v1/${table}${query}`;
+  const headers = { apikey: state.config.supabasePublishableKey };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  // Ask the API to return the changed rows, so we can see that something changed.
   if (method !== 'GET') headers.Prefer = 'return=representation';
 
-  let response;
-  try {
-    response = await fetch(url, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new Error('the database could not be reached (network error)');
-  }
+  const response = await fetch(url, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 
   const text = await response.text();
-  let data = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = text;
-    }
-  }
+  const data = text ? JSON.parse(text) : null;
 
   if (!response.ok) {
-    const reason = data && typeof data === 'object'
-      ? data.message || data.error || JSON.stringify(data)
-      : data || response.statusText;
+    const reason = data && data.message ? data.message : response.statusText;
     throw new Error(`HTTP ${response.status}: ${reason}`);
   }
   return data;
 }
 
-const api = {
-  // GET /tasks?select=*
-  list: () => request('GET', '?select=*&order=id.asc'),
+// GET /categories?select=*
+function getCategories() {
+  return request('GET', state.config.categoriesTableName, '?select=*&order=id.asc');
+}
 
-  // GET /tasks?id=eq.{id}&select=*
-  async get(id) {
-    const rows = await request('GET', `?id=eq.${id}&select=*`);
-    if (!Array.isArray(rows) || rows.length === 0) {
-      throw new Error(`task #${id} was not found (it may have been deleted)`);
-    }
-    return rows[0];
-  },
+// POST /categories
+function createCategory(name) {
+  return request('POST', state.config.categoriesTableName, '', { name });
+}
 
-  // POST /tasks
-  create: (task) => request('POST', '', task),
+// GET /tasks?select=*,categories(name)
+// plus &category_id=eq.{id} and &completed=eq.true|false when a filter is chosen.
+// "categories(name)" follows the foreign key and adds the category name to each task.
+function getTasks() {
+  let query = '?select=*,categories(name)&order=id.asc';
+  if (ui.filterCategory.value !== '') {
+    query += `&category_id=eq.${ui.filterCategory.value}`;
+  }
+  if (ui.filterStatus.value !== '') {
+    query += `&completed=eq.${ui.filterStatus.value}`;
+  }
+  return request('GET', state.config.tableName, query);
+}
 
-  // PUT /tasks?id=eq.{id} replaces the whole record, so the body carries
-  // every column and the same primary key as the URL filter.
-  async put(task) {
-    const rows = await request('PUT', `?id=eq.${task.id}`, task);
-    if (Array.isArray(rows) && rows.length === 0) {
-      throw new Error(`task #${task.id} was not saved`);
-    }
-    return rows;
-  },
+// POST /tasks
+function createTask(task) {
+  return request('POST', state.config.tableName, '', task);
+}
 
-  // DELETE /tasks?id=eq.{id}. An empty result means nothing was deleted:
-  // the row is gone already or a database policy blocked the delete.
-  async remove(id) {
-    const rows = await request('DELETE', `?id=eq.${id}`);
-    if (Array.isArray(rows) && rows.length === 0) {
-      throw new Error(`task #${id} was not deleted (it may not exist, or the database policy does not allow deleting)`);
-    }
-    return rows;
-  },
-};
-
-// Reads the current record first, so PUT always gets the complete,
-// up-to-date row with only the intended fields changed.
+// PATCH /tasks?id=eq.{id} changes only the columns that are in the body.
 async function updateTask(id, changes) {
-  const current = await api.get(id);
-  return api.put({ ...current, ...changes, id: current.id });
+  const rows = await request('PATCH', state.config.tableName, `?id=eq.${id}`, changes);
+  if (rows.length === 0) {
+    throw new Error(`task #${id} was not found`);
+  }
+}
+
+// DELETE /tasks?id=eq.{id}
+async function removeTask(id) {
+  const rows = await request('DELETE', state.config.tableName, `?id=eq.${id}`);
+  if (rows.length === 0) {
+    throw new Error(`task #${id} was not found`);
+  }
 }
 
 /* ---------- rendering ---------- */
+
+// Fills one <select> with the categories. firstLabel is the option with an
+// empty value ("No category" in the form, "All" in the filter).
+function fillCategorySelect(select, firstLabel) {
+  const selected = select.value;
+  select.replaceChildren(new Option(firstLabel, ''));
+  for (const category of state.categories) {
+    select.append(new Option(category.name, String(category.id)));
+  }
+  select.value = selected; // keep what the user had chosen
+  if (select.selectedIndex === -1) select.value = '';
+}
+
+function renderCategories() {
+  fillCategorySelect(ui.category, 'No category');
+  fillCategorySelect(ui.filterCategory, 'All');
+}
 
 function makeButton(className, label) {
   const button = document.createElement('button');
@@ -163,13 +158,13 @@ function makeButton(className, label) {
   return button;
 }
 
-// Task text goes in through textContent only: the table is publicly
-// writable, so its content must never be interpreted as HTML.
+// Text goes in through textContent only: the tables are publicly
+// writable, so their content must never be interpreted as HTML.
 function renderTask(task) {
   const item = document.createElement('li');
   item.className = 'task-item';
   item.dataset.id = String(task.id);
-  item.dataset.completed = String(Boolean(task.completed));
+  item.dataset.completed = String(task.completed);
 
   const title = document.createElement('h3');
   title.className = 'task-title';
@@ -178,6 +173,11 @@ function renderTask(task) {
   const description = document.createElement('p');
   description.className = 'task-description';
   description.textContent = task.description ?? '';
+
+  // task.categories is the related row from the categories table (or null).
+  const category = document.createElement('span');
+  category.className = 'task-category';
+  category.textContent = task.categories ? task.categories.name : 'No category';
 
   const status = document.createElement('span');
   status.className = 'task-status';
@@ -191,40 +191,31 @@ function renderTask(task) {
     makeButton('delete-task', 'Delete'),
   );
 
-  item.append(title, description, status, actions);
+  item.append(title, description, category, status, actions);
   return item;
 }
 
-function renderTasks() {
-  ui.list.replaceChildren(...state.tasks.map(renderTask));
+async function loadCategories() {
+  state.categories = await getCategories();
+  renderCategories();
 }
 
 async function loadTasks() {
-  const seq = ++state.loadSeq;
-  try {
-    const tasks = await api.list();
-    if (seq !== state.loadSeq) return true; // a newer reload is on its way
-    state.tasks = Array.isArray(tasks) ? tasks : [];
-    renderTasks();
-    return true;
-  } catch (error) {
-    if (seq === state.loadSeq) showStatus(`Could not load tasks: ${error.message}`, 'error');
-    return false;
-  }
+  state.tasks = await getTasks();
+  ui.list.replaceChildren(...state.tasks.map(renderTask));
 }
 
 /* ---------- actions ---------- */
 
-// Runs one database operation, reloads the list and reports the outcome.
+// Runs one database operation, reloads the task list and reports the outcome.
 async function perform(action, operation, successMessage) {
   try {
     await operation();
+    await loadTasks();
+    showStatus(successMessage, 'success');
   } catch (error) {
     showStatus(`Could not ${action}: ${error.message}`, 'error');
-    return false;
   }
-  if (await loadTasks()) showStatus(successMessage, 'success');
-  return true;
 }
 
 // task = null switches the form to "create" mode, a task switches it to "edit".
@@ -232,6 +223,7 @@ function setFormMode(task) {
   state.editingId = task ? task.id : null;
   ui.title.value = task ? task.title : '';
   ui.description.value = task ? (task.description ?? '') : '';
+  ui.category.value = task && task.category_id !== null ? String(task.category_id) : '';
   ui.submit.textContent = task ? 'Save changes' : 'Add task';
   ui.cancel.hidden = !task;
   ui.form.classList.toggle('editing', Boolean(task));
@@ -239,12 +231,6 @@ function setFormMode(task) {
 
 function startEdit(id) {
   const task = state.tasks.find((t) => t.id === id);
-  if (!task) {
-    showStatus(`Task #${id} is no longer in the list. Reload the page.`, 'error');
-    return;
-  }
-  // Filled synchronously from the loaded list, so typing right after the
-  // click is never overwritten by a late network response.
   setFormMode(task);
   ui.title.focus();
   showStatus(`Editing task #${id}.`, 'info');
@@ -252,7 +238,6 @@ function startEdit(id) {
 
 function toggleTask(id) {
   const task = state.tasks.find((t) => t.id === id);
-  if (!task) return Promise.resolve(false);
   const completed = !task.completed;
   return perform(
     'update the task status',
@@ -263,58 +248,52 @@ function toggleTask(id) {
 
 function deleteTask(id) {
   return perform('delete the task', async () => {
-    await api.remove(id);
+    await removeTask(id);
     if (state.editingId === id) setFormMode(null);
   }, `Task #${id} deleted.`);
-}
-
-// Disables the buttons of one task while its request is running, so a
-// double click does not send the same request twice.
-async function runOnItem(item, action) {
-  const buttons = [...item.querySelectorAll('button')];
-  buttons.forEach((button) => { button.disabled = true; });
-  try {
-    await action();
-  } finally {
-    buttons.forEach((button) => { button.disabled = false; });
-  }
 }
 
 /* ---------- events ---------- */
 
 ui.form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (!state.config) {
-    showStatus('The app is not connected to the database. Check config.json.', 'error');
-    return;
-  }
 
   const title = ui.title.value.trim();
-  const description = ui.description.value.trim();
   if (!title) {
     showStatus('Title is required.', 'error');
-    ui.title.focus();
     return;
   }
+  const fields = {
+    title,
+    description: ui.description.value.trim() || null,
+    category_id: ui.category.value === '' ? null : Number(ui.category.value),
+  };
 
-  const editingId = state.editingId;
-  const fields = { title, description: description || null };
   ui.submit.disabled = true;
-  try {
-    if (editingId === null) {
-      await perform('add the task', async () => {
-        await api.create(fields);
-        setFormMode(null);
-      }, `Task "${title}" added.`);
+  if (state.editingId === null) {
+    await perform('add the task', async () => {
+      await createTask(fields);
+      setFormMode(null);
+    }, `Task "${title}" added.`);
+  } else {
+    const id = state.editingId;
+    const task = state.tasks.find((t) => t.id === id);
+    // Send only the fields that really changed.
+    const changes = {};
+    for (const name of Object.keys(fields)) {
+      if (fields[name] !== task[name]) changes[name] = fields[name];
+    }
+    if (Object.keys(changes).length === 0) {
+      setFormMode(null);
+      showStatus('Nothing was changed.', 'info');
     } else {
       await perform('save the task', async () => {
-        await updateTask(editingId, fields);
+        await updateTask(id, changes);
         setFormMode(null);
-      }, `Task #${editingId} saved.`);
+      }, `Task #${id} saved.`);
     }
-  } finally {
-    ui.submit.disabled = false;
   }
+  ui.submit.disabled = false;
 });
 
 ui.cancel.addEventListener('click', () => {
@@ -322,15 +301,49 @@ ui.cancel.addEventListener('click', () => {
   showStatus('Editing cancelled.', 'info');
 });
 
-ui.list.addEventListener('click', (event) => {
-  const button = event.target.closest('button');
-  const item = button && button.closest('.task-item');
-  if (!item || !state.config) return;
+ui.categoryForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const name = ui.categoryName.value.trim();
+  if (!name) return;
 
-  const id = Number(item.dataset.id);
-  if (button.classList.contains('edit-task')) startEdit(id);
-  else if (button.classList.contains('toggle-task')) runOnItem(item, () => toggleTask(id));
-  else if (button.classList.contains('delete-task')) runOnItem(item, () => deleteTask(id));
+  try {
+    await createCategory(name);
+    await loadCategories();
+    ui.categoryName.value = '';
+    showStatus(`Category "${name}" added.`, 'success');
+  } catch (error) {
+    showStatus(`Could not add the category: ${error.message}`, 'error');
+  }
+});
+
+// A changed filter sends a new request; the database does the filtering.
+async function applyFilters() {
+  try {
+    await loadTasks();
+    showStatus(`Showing ${state.tasks.length} task(s).`, 'info');
+  } catch (error) {
+    showStatus(`Could not load tasks: ${error.message}`, 'error');
+  }
+}
+
+ui.filterCategory.addEventListener('change', applyFilters);
+ui.filterStatus.addEventListener('change', applyFilters);
+
+ui.list.addEventListener('click', async (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+
+  const id = Number(button.closest('.task-item').dataset.id);
+  if (button.classList.contains('edit-task')) {
+    startEdit(id);
+    return;
+  }
+
+  // Disabled while the request runs, so a double click does not send it twice.
+  button.disabled = true;
+  if (button.classList.contains('toggle-task')) await toggleTask(id);
+  else if (button.classList.contains('delete-task')) await deleteTask(id);
+  button.disabled = false;
 });
 
 /* ---------- start ---------- */
@@ -339,18 +352,11 @@ async function init() {
   showStatus('Loading tasks...', 'info');
   try {
     state.config = await loadConfig();
+    await loadCategories();
+    await loadTasks();
+    showStatus(`Loaded ${state.tasks.length} task(s) from the database.`, 'success');
   } catch (error) {
-    showStatus(`Configuration error: ${error.message}`, 'error');
-    ui.submit.disabled = true;
-    return;
-  }
-
-  if (await loadTasks()) {
-    const count = state.tasks.length;
-    showStatus(
-      count === 0 ? 'No tasks in the database yet.' : `Loaded ${count} task${count === 1 ? '' : 's'} from the database.`,
-      'success',
-    );
+    showStatus(`Could not start: ${error.message}`, 'error');
   }
 }
 

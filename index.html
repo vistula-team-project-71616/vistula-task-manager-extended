@@ -12,7 +12,7 @@
     <header class="page-header">
       <h1>Task Manager</h1>
       <p class="student">Student ID: <span id="student-id">73196</span></p>
-      <nav><a id="contribution-link" href="contribution.html">Team Contribution page</a></nav>
+      <nav><a id="statistics-link" href="statistics.html">Statistics</a></nav>
     </header>
 
     <form id="task-form" autocomplete="off">
@@ -22,13 +22,36 @@
       <label for="task-description">Description</label>
       <input id="task-description" name="description" type="text" placeholder="Optional details">
 
+      <label for="task-category">Category</label>
+      <select id="task-category" name="category"></select>
+
       <div class="form-actions">
         <button id="task-submit" type="submit">Add task</button>
         <button id="task-cancel" type="button" hidden>Cancel</button>
       </div>
     </form>
 
+    <form id="category-form" autocomplete="off">
+      <label for="category-name">New category</label>
+      <div class="row">
+        <input id="category-name" name="name" type="text" required placeholder="Category name">
+        <button id="category-submit" type="submit">Add category</button>
+      </div>
+    </form>
+
     <p id="status-message" role="status" aria-live="polite"></p>
+
+    <div class="filters">
+      <label for="filter-category">Category</label>
+      <select id="filter-category"></select>
+
+      <label for="filter-status">Status</label>
+      <select id="filter-status">
+        <option value="">All</option>
+        <option value="true">Completed</option>
+        <option value="false">Incomplete</option>
+      </select>
+    </div>
 
     <ul id="task-list" aria-label="Tasks"></ul>
   </main>
