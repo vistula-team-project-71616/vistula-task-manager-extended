@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task Statistics</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="container">
+    <h1>Task Statistics</h1>
+    <p>Implemented by student ID: <span id="contributor-student-id">71616</span></p>
+    <button id="refresh-statistics" type="button">Refresh Statistics</button>
+    <p id="statistics-status"></p>
+
+    <ul>
+      <li>Total tasks: <span id="total-tasks">-</span></li>
+      <li>Completed tasks: <span id="completed-tasks">-</span></li>
+      <li>Incomplete tasks: <span id="incomplete-tasks">-</span></li>
+      <li>Completed: <span id="completed-percentage">-</span></li>
+    </ul>
+
+    <h2>Tasks in each category</h2>
+    <ul id="category-statistics"></ul>
+
+    <a href="index.html">Back to Task Manager</a>
+  </main>
+
+  <script>
+    // Reads rows from one table through the Supabase REST API.
+    async function getRows(config, query) {
+      const response = await fetch(config.supabaseUrl + '/rest/v1/' + query, {
+        headers: { apikey: config.supabasePublishableKey },
+      });
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+      return response.json();
+    }
+
+    async function refreshStatistics() {
+      const status = document.getElementById('statistics-status');
+      status.textContent = 'Loading...';
+
+      try {
+        const configResponse = await fetch('config.json', { cache: 'no-store' });
+        const config = await configResponse.json();
+
+        const tasks = await getRows(config, 'tasks?select=id,completed,category_id');
+        const categories = await getRows(config, 'categories?select=id,name&order=id.asc');
+
+        const total = tasks.length;
+        const completed = tasks.filter((task) => task.completed).length;
+        const percentage = total === 0 ? 0 : Math.round((completed / total) * 100);
+
+        document.getElementById('total-tasks').textContent = total;
+        document.getElementById('completed-tasks').textContent = completed;
+        document.getElementById('incomplete-tasks').textContent = total - completed;
+        document.getElementById('completed-percentage').textContent = percentage + '%';
+
+        const list = document.getElementById('category-statistics');
+        list.replaceChildren();
+        for (const category of categories) {
+          const count = tasks.filter((task) => task.category_id === category.id).length;
+          const item = document.createElement('li');
+          item.textContent = category.name + ': ' + count;
+          list.append(item);
+        }
+        const withoutCategory = tasks.filter((task) => task.category_id === null).length;
+        if (withoutCategory > 0) {
+          const item = document.createElement('li');
+          item.textContent = 'No category: ' + withoutCategory;
+          list.append(item);
+        }
+
+        status.textContent = 'Updated at ' + new Date().toLocaleTimeString();
+      } catch (error) {
+        status.textContent = 'Could not load statistics: ' + error.message;
+      }
+    }
+
+    document.getElementById('refresh-statistics').addEventListener('click', refreshStatistics);
+    refreshStatistics();
+  </script>
+</body>
+</html>
